@@ -41,7 +41,9 @@ jobs:
             if (-not (Test-Path $source)) {
               throw "Required Whisper native library was not found: $name"
             }
-            Copy-Item $source -Destination publish
+            $destinationDirectory = "publish/runtimes/win-x64"
+            New-Item -ItemType Directory -Force -Path $destinationDirectory | Out-Null
+            Copy-Item $source -Destination $destinationDirectory
           }
 
       - name: Bundle Visual C++ runtime
@@ -62,13 +64,20 @@ jobs:
           )
           Copy-Item $files -Destination publish
 
+      - name: Verify Whisper native runtime loads
+        shell: pwsh
+        run: |
+          $library = (Resolve-Path "publish/runtimes/win-x64/whisper.dll").Path
+          $handle = [System.Runtime.InteropServices.NativeLibrary]::Load($library)
+          if ($handle -eq [IntPtr]::Zero) {
+            throw "Whisper native runtime could not be loaded from runtimes/win-x64."
+          }
+          [System.Runtime.InteropServices.NativeLibrary]::Free($handle)
+
       - uses: actions/upload-artifact@v7
         with:
           name: BiliListen-Windows-x64-update
           path: |
             publish/BiliListen.Windows.exe
-            publish/whisper.dll
-            publish/ggml-whisper.dll
-            publish/ggml-base-whisper.dll
-            publish/ggml-cpu-whisper.dll
+            publish/runtimes/win-x64/*.dll
           if-no-files-found: error
