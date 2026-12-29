@@ -28,6 +28,8 @@ public partial class MainWindow : Window
     private IReadOnlyList<TimedLyric> _lyrics = [];
     private IReadOnlyList<LyricMatch> _lyricCandidates = [];
     private LyricMatch? _selectedLyricMatch;
+    private LyricSearchResult? _currentSearchResult;
+    private double _currentTrackDuration;
     private CancellationTokenSource? _lyricsSearchCancellation;
     private PlaybackState? _latestState;
     private string _overlayTrackInfo = "";
@@ -103,6 +105,9 @@ public partial class MainWindow : Window
                 _selectedLyricMatch = null;
                 _lyricWarning = "";
                 CandidateSelectButton.Visibility = Visibility.Collapsed;
+                OfflineRecognitionButton.Visibility = Visibility.Collapsed;
+                OfflineRecognitionButton.IsEnabled = true;
+                _currentSearchResult = null;
                 _lyricStatus = "";
                 _overlayTrackInfo = "";
                 _overlay.SetTrackInfo("");
@@ -143,7 +148,11 @@ public partial class MainWindow : Window
         _lyrics = [];
         _lyricCandidates = [];
         _selectedLyricMatch = null;
+        _currentSearchResult = null;
         CandidateSelectButton.Visibility = Visibility.Collapsed;
+        OfflineRecognitionButton.Visibility = Visibility.Collapsed;
+        OfflineRecognitionButton.IsEnabled = true;
+        _currentTrackDuration = state.Duration;
         _lyricStatus = "正在匹配歌词…";
         var parsedTrack = SongLyricsService.ParseTrackQuery(state.Title);
         _overlayTrackInfo = string.IsNullOrWhiteSpace(parsedTrack.DisplayName)
@@ -169,6 +178,11 @@ public partial class MainWindow : Window
 
             _lyricWarning = result.Warning ?? "";
             _lyricCandidates = result.Candidates;
+            _currentSearchResult = result;
+            OfflineRecognitionButton.Visibility =
+                !string.IsNullOrWhiteSpace(result.Bvid) && result.Cid > 0
+                    ? Visibility.Visible
+                    : Visibility.Collapsed;
             if (result.AutomaticMatch is { } automaticMatch)
             {
                 await ApplyLyricsMatchAsync(automaticMatch, trackKey);
@@ -183,7 +197,17 @@ public partial class MainWindow : Window
             {
                 _lyricStatus = "未找到同步歌词";
                 if (!string.IsNullOrWhiteSpace(result.Bvid) && result.Cid > 0)
-                    await TryOfflineRecognitionAsync(result, duration, cancellationToken);
+                {
+                    OfflineRecognitionButton.IsEnabled = false;
+                    try
+                    {
+                        await TryOfflineRecognitionAsync(result, duration, cancellationToken);
+                    }
+                    finally
+                    {
+                        OfflineRecognitionButton.IsEnabled = true;
+                    }
+                }
             }
             UpdatePlaybackStatus();
         }
@@ -349,6 +373,35 @@ public partial class MainWindow : Window
         var dialog = new CandidateSelectionWindow(_lyricCandidates, _selectedLyricMatch) { Owner = this };
         if (dialog.ShowDialog() == true && dialog.SelectedMatch is { } match)
             await ApplyLyricsMatchAsync(match, _activeTrackKey);
+    }
+
+    private async void OfflineRecognitionButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_currentSearchResult is not { Bvid: not null, Cid: > 0 } searchResult ||
+            _lyricsSearchCancellation is null)
+            return;
+
+        var cancellationToken = _lyricsSearchCancellation.Token;
+        OfflineRecognitionButton.IsEnabled = false;
+        try
+        {
+            await TryOfflineRecognitionAsync(
+                searchResult, _currentTrackDuration, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or
+                                   InvalidOperationException or DllNotFoundException or
+                                   BadImageFormatException)
+        {
+            _lyricStatus = $"离线识别失败：{ex.Message}";
+            UpdatePlaybackStatus();
+        }
+        finally
+        {
+            OfflineRecognitionButton.IsEnabled = true;
+        }
     }
 
     private void UpdateOverlaySubtitle(PlaybackState state)

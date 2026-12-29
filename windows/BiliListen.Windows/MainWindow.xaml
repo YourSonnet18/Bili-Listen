@@ -38,13 +38,20 @@
     </Border>
     <Border DockPanel.Dock="Bottom" Padding="8,5" Background="#FFF3F4F6">
       <DockPanel LastChildFill="True">
-        <Button x:Name="CandidateSelectButton"
-                DockPanel.Dock="Right"
-                Content="选择歌词版本…"
-                Padding="12,4"
-                Margin="8,0,0,0"
-                Visibility="Collapsed"
-                Click="CandidateSelectButton_Click" />
+        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+          <Button x:Name="OfflineRecognitionButton"
+                  Content="本机识别歌词…"
+                  Padding="12,4"
+                  Margin="8,0,0,0"
+                  Visibility="Collapsed"
+                  Click="OfflineRecognitionButton_Click" />
+          <Button x:Name="CandidateSelectButton"
+                  Content="选择歌词版本…"
+                  Padding="12,4"
+                  Margin="8,0,0,0"
+                  Visibility="Collapsed"
+                  Click="CandidateSelectButton_Click" />
+        </StackPanel>
         <TextBlock x:Name="StatusText"
                    Text="正在准备浏览器…"
                    Foreground="#FF444444"
