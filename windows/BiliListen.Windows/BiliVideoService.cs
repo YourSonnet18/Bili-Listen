@@ -34,16 +34,42 @@ internal sealed class BiliVideoService
         var uri = new Uri($"https://api.bilibili.com/x/web-interface/view?bvid={Uri.EscapeDataString(bvid)}");
         using var document = await GetApiDocumentAsync(uri, cancellationToken);
         var data = GetData(document.RootElement);
+        var title = GetString(data, "title");
         var pages = data.TryGetProperty("pages", out var pagesElement) &&
             pagesElement.ValueKind == JsonValueKind.Array
-                ? pagesElement.EnumerateArray().Select(page => new BiliVideoPage(
-                    GetInt(page, "page"),
-                    GetInt(page, "cid"),
-                    GetString(page, "part"),
-                    GetDouble(page, "duration"))).ToArray()
+                ? ParsePages(pagesElement)
                 : [];
-        return new BiliVideoInfo(GetString(data, "title"), pages);
+
+        if (pages.Length == 0 || pages.All(page => page.Cid <= 0))
+        {
+            var pageListUri = new Uri(
+                $"https://api.bilibili.com/x/player/pagelist?bvid={Uri.EscapeDataString(bvid)}");
+            using var pageList = await GetApiDocumentAsync(pageListUri, cancellationToken);
+            pages = ParsePageListResponse(pageList.RootElement).ToArray();
+        }
+
+        return new BiliVideoInfo(title, pages);
     }
+
+    internal static IReadOnlyList<BiliVideoPage> ParsePageListResponse(JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Object ||
+            !root.TryGetProperty("data", out var data) ||
+            data.ValueKind != JsonValueKind.Array)
+            return [];
+
+        return ParsePages(data);
+    }
+
+    private static BiliVideoPage[] ParsePages(JsonElement pages) =>
+        pages.EnumerateArray()
+            .Where(page => page.ValueKind == JsonValueKind.Object)
+            .Select(page => new BiliVideoPage(
+                GetInt(page, "page"),
+                GetInt(page, "cid"),
+                GetString(page, "part"),
+                GetDouble(page, "duration")))
+            .ToArray();
 
     internal async Task<string> DownloadAudioAsync(string bvid, int cid, CancellationToken cancellationToken)
     {
@@ -359,7 +385,7 @@ internal sealed record BiliVideoInfo(
 {
     public BiliVideoPage? FindPage(int page) =>
         Pages.FirstOrDefault(item => item.Page == page) ??
-        (Pages.Count >= page && page > 0 ? Pages[page - 1] : Pages.FirstOrDefault());
+        (Pages.Count >= page && page > 0 ? Pages[page - 1] : null);
 }
 
 internal sealed record BiliVideoPage(int Page, int Cid, string Part, double Duration);

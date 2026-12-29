@@ -19,6 +19,16 @@ var videoInfoPages = new BiliVideoInfo("合集", [
 Require(videoInfoPages.FindPage(64)?.Part == "泡沫 - 邓紫棋" &&
         videoInfoPages.FindPage(64)?.Duration == 258,
     "metadata lookup should use the current multipart title and duration");
+Require(videoInfoPages.FindPage(65) is null,
+    "metadata lookup should not silently substitute the first page when a requested page is missing");
+using (var pageListJson = System.Text.Json.JsonDocument.Parse(
+           """{"code":0,"data":[{"page":1,"cid":12345,"part":"第一P","duration":200}]}"""))
+{
+    var parsedPages = BiliVideoService.ParsePageListResponse(pageListJson.RootElement);
+    Require(parsedPages.Count == 1 && parsedPages[0].Cid == 12345 &&
+            parsedPages[0].Part == "第一P",
+        "the player pagelist API response should provide the CID when view metadata omits pages");
+}
 Require(SongLyricsService.Normalize("周杰伦 - 晴天") == SongLyricsService.Normalize("周杰伦晴天"),
     "title normalization should ignore separators");
 
