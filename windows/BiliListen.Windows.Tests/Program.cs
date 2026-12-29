@@ -181,6 +181,12 @@ if (OperatingSystem.IsWindows())
     {
         "风在吹", "雨落在窗前", "我还记得那一天", "你说过的誓言", "街灯慢慢熄灭", "梦回到从前"
     };
+    for (var index = 0; index < traditionalLyrics.Length; index++)
+    {
+        Require(SongLyricsService.Normalize(traditionalLyrics[index]) ==
+                SongLyricsService.Normalize(simplifiedLyrics[index]),
+            $"traditional and simplified lyric line {index} should normalize identically");
+    }
     var scriptVariantCandidates = new[]
     {
         new LyricMatch("我们的歌", "Artist A", "", 247, 0.9,
