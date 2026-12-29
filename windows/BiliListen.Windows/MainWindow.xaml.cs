@@ -333,6 +333,7 @@ public partial class MainWindow : Window
         {
             _lyricStatus = $"离线识别失败：{ex.Message}";
             RefreshPlaybackStatus();
+            throw;
         }
     }
 
@@ -436,12 +437,17 @@ public partial class MainWindow : Window
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
         }
-        catch (Exception ex) when (ex is HttpRequestException or IOException or
-                                   InvalidOperationException or DllNotFoundException or
-                                   BadImageFormatException or JsonException)
+        catch (Exception ex)
         {
             _lyricStatus = $"离线识别失败：{ex.Message}";
             RefreshPlaybackStatus();
+            var logPath = ErrorLog.Write(ex);
+            MessageBox.Show(
+                this,
+                $"本机识别没有启动成功：{ex.Message}\n\n错误详情已保存到：\n{logPath}",
+                "本机识别失败",
+                MessageBoxButton.OK,
+                MessageBoxImage.Error);
         }
         finally
         {
