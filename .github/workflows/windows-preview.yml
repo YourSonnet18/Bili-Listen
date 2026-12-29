@@ -25,7 +25,24 @@ jobs:
         run: dotnet run --project windows/BiliListen.Windows.Tests/BiliListen.Windows.Tests.csproj --configuration Release
 
       - name: Publish self-contained app
-        run: dotnet publish windows/BiliListen.Windows/BiliListen.Windows.csproj --configuration Release --runtime win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableWindowsTargeting=true --output publish
+        run: dotnet publish windows/BiliListen.Windows/BiliListen.Windows.csproj --configuration Release --runtime win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=false -p:EnableWindowsTargeting=true --output publish
+
+      - name: Place Whisper native libraries beside the app
+        shell: pwsh
+        run: |
+          $nativeLibraries = @(
+            "whisper.dll",
+            "ggml-whisper.dll",
+            "ggml-base-whisper.dll",
+            "ggml-cpu-whisper.dll"
+          )
+          foreach ($name in $nativeLibraries) {
+            $source = Join-Path "windows/BiliListen.Windows/bin/Release/net10.0-windows/win-x64/runtimes/win-x64" $name
+            if (-not (Test-Path $source)) {
+              throw "Required Whisper native library was not found: $name"
+            }
+            Copy-Item $source -Destination publish
+          }
 
       - name: Bundle Visual C++ runtime
         shell: pwsh
@@ -48,5 +65,10 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: BiliListen-Windows-x64-update
-          path: publish/BiliListen.Windows.exe
+          path: |
+            publish/BiliListen.Windows.exe
+            publish/whisper.dll
+            publish/ggml-whisper.dll
+            publish/ggml-base-whisper.dll
+            publish/ggml-cpu-whisper.dll
           if-no-files-found: error
