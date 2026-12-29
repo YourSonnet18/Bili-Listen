@@ -57,7 +57,7 @@ internal sealed class BiliVideoService
         if (pages.Any(page => page.Cid > 0))
             return pages;
 
-        var cid = GetInt(data, "cid");
+        var cid = GetLong(data, "cid");
         return cid > 0
             ? [new BiliVideoPage(1, cid, GetString(data, "title"), GetDouble(data, "duration"))]
             : pages;
@@ -78,12 +78,12 @@ internal sealed class BiliVideoService
             .Where(page => page.ValueKind == JsonValueKind.Object)
             .Select(page => new BiliVideoPage(
                 GetInt(page, "page"),
-                GetInt(page, "cid"),
+                GetLong(page, "cid"),
                 GetString(page, "part"),
                 GetDouble(page, "duration")))
             .ToArray();
 
-    internal async Task<string> DownloadAudioAsync(string bvid, int cid, CancellationToken cancellationToken)
+    internal async Task<string> DownloadAudioAsync(string bvid, long cid, CancellationToken cancellationToken)
     {
         var uri = new Uri(
             $"https://api.bilibili.com/x/player/playurl?bvid={Uri.EscapeDataString(bvid)}&cid={cid}&fnval=16&fnver=0&fourk=0&qn=64&platform=pc&high_quality=1");
@@ -167,7 +167,7 @@ internal sealed class BiliVideoService
     }
 
     internal async Task<IReadOnlyList<TimedLyric>> GetChineseSubtitleReferenceAsync(
-        string bvid, int cid, double duration, CancellationToken cancellationToken)
+        string bvid, long cid, double duration, CancellationToken cancellationToken)
     {
         var uri = new Uri(
             $"https://api.bilibili.com/x/player/v2?bvid={Uri.EscapeDataString(bvid)}&cid={cid}");
@@ -354,6 +354,20 @@ internal sealed class BiliVideoService
             ? number
             : 0;
 
+    private static long GetLong(JsonElement element, string property)
+    {
+        if (element.ValueKind != JsonValueKind.Object ||
+            !element.TryGetProperty(property, out var value))
+            return 0;
+
+        if (value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out var number))
+            return number;
+        if (value.ValueKind == JsonValueKind.String &&
+            long.TryParse(value.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out number))
+            return number;
+        return 0;
+    }
+
     private static double GetDouble(JsonElement element, string property) =>
         element.ValueKind == JsonValueKind.Object &&
         element.TryGetProperty(property, out var value) &&
@@ -400,4 +414,4 @@ internal sealed record BiliVideoInfo(
         (Pages.Count >= page && page > 0 ? Pages[page - 1] : null);
 }
 
-internal sealed record BiliVideoPage(int Page, int Cid, string Part, double Duration);
+internal sealed record BiliVideoPage(int Page, long Cid, string Part, double Duration);

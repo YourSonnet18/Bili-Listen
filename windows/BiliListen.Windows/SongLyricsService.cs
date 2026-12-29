@@ -76,7 +76,7 @@ internal sealed class SongLyricsService
         var query = ParseTrackQuery(pageTitle);
         string? warning = null;
         string? matchedBvid = null;
-        var matchedCid = 0;
+        long matchedCid = 0;
         IReadOnlyList<TimedLyric> subtitleReference = [];
         var bvidMatch = Regex.Match(videoUrl ?? "", @"BV[0-9A-Za-z]{10}", RegexOptions.IgnoreCase);
         if (bvidMatch.Success)
@@ -761,7 +761,7 @@ internal sealed record LyricSearchResult(
     IReadOnlyList<LyricMatch> Candidates,
     string? Warning = null,
     string? Bvid = null,
-    int Cid = 0)
+    long Cid = 0)
 {
     public static LyricSearchResult Empty { get; } = new(null, []);
 }

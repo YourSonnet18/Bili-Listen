@@ -29,6 +29,13 @@ using (var pageListJson = System.Text.Json.JsonDocument.Parse(
             parsedPages[0].Part == "第一P",
         "the player pagelist API response should provide the CID when view metadata omits pages");
 }
+using (var largePageListJson = System.Text.Json.JsonDocument.Parse(
+           """{"code":0,"data":[{"page":1,"cid":3000000000,"part":"大CID单P","duration":200}]}"""))
+{
+    var parsedPages = BiliVideoService.ParsePageListResponse(largePageListJson.RootElement);
+    Require(parsedPages.Count == 1 && parsedPages[0].Cid == 3_000_000_000L,
+        "player pagelist CIDs larger than Int32 must be preserved");
+}
 using (var singleVideoJson = System.Text.Json.JsonDocument.Parse(
            """{"cid":67890,"title":"单P歌曲视频","duration":215}"""))
 {
@@ -37,6 +44,20 @@ using (var singleVideoJson = System.Text.Json.JsonDocument.Parse(
             parsedPages[0].Cid == 67890 && parsedPages[0].Part == "单P歌曲视频" &&
             parsedPages[0].Duration == 215,
         "single-part video metadata should use the top-level CID when there is no pages array");
+}
+using (var largeCidJson = System.Text.Json.JsonDocument.Parse(
+           """{"cid":3000000000,"title":"CID超过Int32的视频","duration":215}"""))
+{
+    var parsedPages = BiliVideoService.ParseVideoPages(largeCidJson.RootElement);
+    Require(parsedPages.Length == 1 && parsedPages[0].Cid == 3_000_000_000L,
+        "single-part CIDs larger than Int32 must not be discarded");
+}
+using (var stringCidJson = System.Text.Json.JsonDocument.Parse(
+           """{"cid":"3000000000","title":"字符串CID视频","duration":215}"""))
+{
+    var parsedPages = BiliVideoService.ParseVideoPages(stringCidJson.RootElement);
+    Require(parsedPages.Length == 1 && parsedPages[0].Cid == 3_000_000_000L,
+        "single-part CID values returned as strings should be parsed without truncation");
 }
 Require(SongLyricsService.Normalize("周杰伦 - 晴天") == SongLyricsService.Normalize("周杰伦晴天"),
     "title normalization should ignore separators");

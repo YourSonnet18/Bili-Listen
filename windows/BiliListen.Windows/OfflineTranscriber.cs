@@ -30,7 +30,7 @@ internal sealed class OfflineTranscriber
 
     internal async Task<IReadOnlyList<TimedLyric>> TranscribeAsync(
         string bvid,
-        int cid,
+        long cid,
         double duration,
         string modelPath,
         IProgress<string>? progress,
@@ -146,7 +146,7 @@ internal sealed class OfflineTranscriber
             .ToArray();
     }
 
-    private static string GetCachePath(string bvid, int cid)
+    private static string GetCachePath(string bvid, long cid)
     {
         var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{bvid}:{cid}")));
         return Path.Combine(
