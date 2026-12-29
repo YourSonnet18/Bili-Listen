@@ -192,14 +192,25 @@ public partial class MainWindow : Window
                 _lyricStatus = "未找到同步歌词";
                 if (!string.IsNullOrWhiteSpace(result.Bvid) && result.Cid > 0)
                 {
-                    OfflineRecognitionButton.IsEnabled = false;
-                    try
+                    var hasSubtitleTrack = _latestState?.SubtitleAvailable == true ||
+                        !string.IsNullOrWhiteSpace(_latestState?.Subtitle);
+                    if (SongLyricsService.ShouldStartAutomaticTranscription(
+                            hasSubtitleTrack, result.HasCompleteSubtitleReference))
                     {
-                        await TryOfflineRecognitionAsync(result, duration, cancellationToken);
+                        OfflineRecognitionButton.IsEnabled = false;
+                        try
+                        {
+                            await TryOfflineRecognitionAsync(
+                                result, duration, _latestState?.Time ?? 0, cancellationToken);
+                        }
+                        finally
+                        {
+                            OfflineRecognitionButton.IsEnabled = true;
+                        }
                     }
-                    finally
+                    else
                     {
-                        OfflineRecognitionButton.IsEnabled = true;
+                        _lyricStatus = "歌词库未匹配，正在使用 B 站字幕；也可手动点「本机识别歌词」";
                     }
                 }
             }
@@ -280,11 +291,21 @@ public partial class MainWindow : Window
                 UpdatePlaybackStatus();
             }
         }
+        catch (Exception ex)
+        {
+            if (trackKey == _activeTrackKey)
+            {
+                _lyricStatus = $"歌词匹配或本机识别失败：{ex.Message}";
+                ErrorLog.Write(ex);
+                UpdatePlaybackStatus();
+            }
+        }
     }
 
     private async Task TryOfflineRecognitionAsync(
         LyricSearchResult searchResult,
         double duration,
+        double priorityTime,
         CancellationToken cancellationToken)
     {
         try
@@ -319,9 +340,19 @@ public partial class MainWindow : Window
                 _lyricStatus = message;
                 RefreshPlaybackStatus();
             });
+            var trackKey = _activeTrackKey;
+            var partialLyricsProgress = new Progress<IReadOnlyList<TimedLyric>>(lines =>
+            {
+                if (cancellationToken.IsCancellationRequested || trackKey != _activeTrackKey)
+                    return;
+
+                _lyrics = lines;
+                if (_latestState is { } state && GetTrackKey(state.Url, state.Title) == trackKey)
+                    UpdateOverlaySubtitle(state);
+            });
             var lines = await _offlineTranscriber.TranscribeAsync(
-                searchResult.Bvid!, searchResult.Cid, duration, modelPath,
-                transcriptionProgress, cancellationToken);
+                searchResult.Bvid!, searchResult.Cid, duration, priorityTime, modelPath,
+                transcriptionProgress, partialLyricsProgress, cancellationToken);
             if (cancellationToken.IsCancellationRequested)
                 return;
 
@@ -432,7 +463,7 @@ public partial class MainWindow : Window
                 null, [], null, bvidMatch.Value, page.Cid);
             _currentSearchResult = searchResult;
             await TryOfflineRecognitionAsync(
-                searchResult, duration, cancellationToken);
+                searchResult, duration, _latestState?.Time ?? 0, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

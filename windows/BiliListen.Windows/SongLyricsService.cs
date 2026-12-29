@@ -121,7 +121,9 @@ internal sealed class SongLyricsService
         }
 
         if (query.SearchTerms.Count == 0)
-            return new LyricSearchResult(null, [], warning, matchedBvid, matchedCid);
+            return new LyricSearchResult(
+                null, [], warning, matchedBvid, matchedCid,
+                HasCompleteSubtitleReference: subtitleReference.Count > 0);
 
         var matches = new List<LyricMatch>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -179,13 +181,24 @@ internal sealed class SongLyricsService
             .Take(8)
             .ToArray();
         if (ranked.Length == 0)
-            return new LyricSearchResult(null, [], warning, matchedBvid, matchedCid);
+            return new LyricSearchResult(
+                null, [], warning, matchedBvid, matchedCid,
+                HasCompleteSubtitleReference: subtitleReference.Count > 0);
 
         var automaticMatch = ChooseAutomaticMatch(ranked, query, videoDuration);
         return automaticMatch is not null
-            ? new LyricSearchResult(automaticMatch, ranked, warning, matchedBvid, matchedCid)
-            : new LyricSearchResult(null, ranked, warning, matchedBvid, matchedCid);
+            ? new LyricSearchResult(
+                automaticMatch, ranked, warning, matchedBvid, matchedCid,
+                HasCompleteSubtitleReference: subtitleReference.Count > 0)
+            : new LyricSearchResult(
+                null, ranked, warning, matchedBvid, matchedCid,
+                HasCompleteSubtitleReference: subtitleReference.Count > 0);
     }
+
+    internal static bool ShouldStartAutomaticTranscription(
+        bool hasSubtitleTrack,
+        bool hasCompleteSubtitleReference) =>
+        !hasSubtitleTrack && !hasCompleteSubtitleReference;
 
     internal static TrackQuery MergeTrackQueries(params TrackQuery[] queries)
     {
@@ -761,7 +774,8 @@ internal sealed record LyricSearchResult(
     IReadOnlyList<LyricMatch> Candidates,
     string? Warning = null,
     string? Bvid = null,
-    long Cid = 0)
+    long Cid = 0,
+    bool HasCompleteSubtitleReference = false)
 {
     public static LyricSearchResult Empty { get; } = new(null, []);
 }

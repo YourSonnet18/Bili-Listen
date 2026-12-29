@@ -1,5 +1,13 @@
 using BiliListen.Windows;
 
+var prioritizedChunks = TranscriptionChunkPlanner.Create(650, 270);
+Require(prioritizedChunks[0] == new TranscriptionChunk(2, 200, 300),
+    "offline recognition should start with the chunk containing the current playback position");
+Require(prioritizedChunks[1] == new TranscriptionChunk(3, 300, 400),
+    "offline recognition should continue with the nearest upcoming chunk");
+Require(prioritizedChunks.Count == 7 && prioritizedChunks.Any(chunk => chunk.End == 650),
+    "chunk planning should cover the full duration, including a short final chunk");
+
 var lyrics = SongLyricsService.ParseLrc(
     "\uFEFF[00:01.2][00:03.45]第一行\r\n[00:04:000]第二行\r\n[ar:歌手]");
 
@@ -61,6 +69,13 @@ using (var stringCidJson = System.Text.Json.JsonDocument.Parse(
 }
 Require(SongLyricsService.Normalize("周杰伦 - 晴天") == SongLyricsService.Normalize("周杰伦晴天"),
     "title normalization should ignore separators");
+Require(!SongLyricsService.ShouldStartAutomaticTranscription(
+            hasSubtitleTrack: true, hasCompleteSubtitleReference: false) &&
+        !SongLyricsService.ShouldStartAutomaticTranscription(
+            hasSubtitleTrack: false, hasCompleteSubtitleReference: true) &&
+        SongLyricsService.ShouldStartAutomaticTranscription(
+            hasSubtitleTrack: false, hasCompleteSubtitleReference: false),
+    "automatic Whisper fallback should run only when no Bilibili subtitle source is available");
 
 var bracketedTitle = SongLyricsService.ParseTrackQuery("【周杰伦】晴天_哔哩哔哩_bilibili");
 Require(bracketedTitle.Variants.Any(variant =>
