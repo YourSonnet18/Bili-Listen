@@ -7,6 +7,18 @@ Require(lyrics.Count == 3, "multiple timestamps should create individual timed e
 Require(lyrics[0] == new TimedLyric(1.2, "第一行"), "one-digit fractions should be tenths");
 Require(lyrics[1] == new TimedLyric(3.45, "第一行"), "two-digit fractions should be hundredths");
 Require(lyrics[2] == new TimedLyric(4, "第二行"), "metadata should be ignored and three-digit fractions supported");
+Require(BiliVideoService.ParsePageNumber(
+        "https://www.bilibili.com/video/BV1BDk2YCEHF/?spm_id_from=333.1391.0.0&p=64") == 64,
+    "the selected Bilibili page number should be extracted from the video URL");
+Require(BiliVideoService.ParsePageNumber("https://www.bilibili.com/video/BV1BDk2YCEHF/") == 1,
+    "videos without a page query should default to page one");
+var videoInfoPages = new BiliVideoInfo("合集", "UP主", "", [
+    new BiliVideoPage(1, 100, "第一首", 200),
+    new BiliVideoPage(64, 6400, "泡沫 - 邓紫棋", 258)
+]);
+Require(videoInfoPages.FindPage(64)?.Part == "泡沫 - 邓紫棋" &&
+        videoInfoPages.FindPage(64)?.Duration == 258,
+    "metadata lookup should use the current multipart title and duration");
 Require(SongLyricsService.Normalize("周杰伦 - 晴天") == SongLyricsService.Normalize("周杰伦晴天"),
     "title normalization should ignore separators");
 
@@ -91,6 +103,34 @@ var distantDurationMatch = new LyricMatch("晴天", "歌手乙", "", 280, 0.596,
 Require(SongLyricsService.ChooseAutomaticMatch(
         [closeDurationMatch, distantDurationMatch], titleOnlyQuery, 240) == closeDurationMatch,
     "a clearly closer duration should automatically resolve same-title candidates without artist hints");
+var metadataEnrichedBubbleQuery = SongLyricsService.MergeTrackQueries(
+    SongLyricsService.ParseTrackQuery("泡沫 - 邓紫棋"),
+    SongLyricsService.ParseTrackQuery("泡沫"));
+var gemBubbleScore = SongLyricsService.ScoreCandidate(
+    "泡沫", "G.E.M. 邓紫棋（泡沫）", 259, metadataEnrichedBubbleQuery, 258);
+var japaneseBubbleScore = SongLyricsService.ScoreCandidate(
+    "泡沫", "Batsu（泡沫）", 257, metadataEnrichedBubbleQuery, 258);
+Require(gemBubbleScore.Total > japaneseBubbleScore.Total,
+    "a Bilibili page-part title with artist metadata should outrank an equally close same-title Japanese track");
+var titleOnlyBubbleQuery = SongLyricsService.ParseTrackQuery("泡沫");
+var chineseBubbleLyrics = new[]
+{
+    new TimedLyric(0, "中文歌词样本一"),
+    new TimedLyric(30, "中文歌词样本二"),
+    new TimedLyric(60, "中文歌词样本三")
+};
+var japaneseBubbleLyrics = new[]
+{
+    new TimedLyric(0, "日本語の歌詞サンプル"),
+    new TimedLyric(30, "泡沫の夢を見て"),
+    new TimedLyric(60, "歌詞の仮サンプル")
+};
+var chineseLyricScore = SongLyricsService.ScoreCandidate(
+    "泡沫", "未知歌手甲", 258, titleOnlyBubbleQuery, 258, chineseBubbleLyrics);
+var japaneseLyricScore = SongLyricsService.ScoreCandidate(
+    "泡沫", "未知歌手乙", 258, titleOnlyBubbleQuery, 258, japaneseBubbleLyrics);
+Require(chineseLyricScore.Total > japaneseLyricScore.Total,
+    "when title and duration are ambiguous, lyric script should weakly prefer Chinese lyrics for a Chinese title");
 var suffixStrippedQuery = SongLyricsService.ParseTrackQuery("词不达意_哔哩哔哩_bilibili");
 Require(suffixStrippedQuery.SearchTerms.Contains("词不达意", StringComparer.Ordinal),
     "Bilibili title suffixes should be stripped before searching LRCLIB");

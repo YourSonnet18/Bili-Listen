@@ -10,6 +10,7 @@ namespace BiliListen.Windows;
 internal sealed class SongLyricsService
 {
     private static readonly HttpClient Client = CreateClient();
+    private readonly BiliVideoService _biliVideoService = new();
 
     private static readonly Regex TimeTag = new(
         @"\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]",
@@ -62,14 +63,65 @@ internal sealed class SongLyricsService
     ];
 
     public async Task<LyricSearchResult> FindLyricsAsync(
-        string pageTitle, double videoDuration, CancellationToken cancellationToken)
+        string pageTitle, double videoDuration, CancellationToken cancellationToken, string? videoUrl = null)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(25));
         var searchToken = timeout.Token;
         var query = ParseTrackQuery(pageTitle);
+        string? warning = null;
+        var bvidMatch = Regex.Match(videoUrl ?? "", @"BV[0-9A-Za-z]{10}", RegexOptions.IgnoreCase);
+        if (bvidMatch.Success)
+        {
+            using var biliTimeout = CancellationTokenSource.CreateLinkedTokenSource(searchToken);
+            biliTimeout.CancelAfter(TimeSpan.FromSeconds(8));
+            try
+            {
+                var bvid = bvidMatch.Value;
+                var pageNumber = BiliVideoService.ParsePageNumber(videoUrl!);
+                var videoInfo = await _biliVideoService.GetVideoInfoAsync(bvid, biliTimeout.Token);
+                var page = videoInfo.FindPage(pageNumber);
+                if (page is not null)
+                {
+                    query = MergeTrackQueries(
+                        ParseTrackQuery(page.Part),
+                        ParseTrackQuery(videoInfo.Title),
+                        query);
+                    if (page.Duration > 0)
+                        videoDuration = page.Duration;
+
+                    if (page.Cid > 0)
+                    {
+                        var subtitleLines = await _biliVideoService.GetChineseSubtitleAsync(
+                            bvid, page.Cid, videoDuration, biliTimeout.Token);
+                        if (subtitleLines.Count > 0)
+                        {
+                            var title = string.IsNullOrWhiteSpace(page.Part)
+                                ? videoInfo.Title
+                                : page.Part;
+                            var subtitleMatch = new LyricMatch(
+                                title, "", "B站字幕", videoDuration, 1, subtitleLines, "B站");
+                            return new LyricSearchResult(subtitleMatch, [subtitleMatch]);
+                        }
+                    }
+                }
+            }
+            catch (HttpRequestException)
+            {
+                warning = "B站视频信息或字幕暂不可用，已继续搜索歌词库";
+            }
+            catch (JsonException)
+            {
+                warning = "B站视频信息读取失败，已继续搜索歌词库";
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                warning = "B站视频信息读取超时，已继续搜索歌词库";
+            }
+        }
+
         if (query.SearchTerms.Count == 0)
-            return LyricSearchResult.Empty;
+            return new LyricSearchResult(null, [], warning);
 
         var matches = new List<LyricMatch>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -102,19 +154,18 @@ internal sealed class SongLyricsService
 
                     var candidateDuration = GetDouble(item, "duration");
                     var album = GetString(item, "albumName");
+                    var lines = ParseLrc(syncedLyrics);
+                    if (lines.Count == 0)
+                        continue;
                     var score = ScoreCandidate(
-                        candidateTitle, artist, candidateDuration, query, videoDuration);
+                        candidateTitle, artist, candidateDuration, query, videoDuration, lines);
                     if (score.TitleScore == 0 || score.DurationDelta > 90)
                         continue;
 
                     var key = $"{Normalize(candidateTitle)}:{Normalize(artist)}:{candidateDuration}:{syncedLyrics}";
                     if (seen.Add(key))
-                    {
-                        var lines = ParseLrc(syncedLyrics);
-                        if (lines.Count > 0)
-                            matches.Add(new LyricMatch(
-                                candidateTitle, artist, album, candidateDuration, score.Total, lines));
-                    }
+                        matches.Add(new LyricMatch(
+                            candidateTitle, artist, album, candidateDuration, score.Total, lines));
                 }
             }
         }
@@ -127,12 +178,33 @@ internal sealed class SongLyricsService
             .Take(8)
             .ToArray();
         if (ranked.Length == 0)
-            return LyricSearchResult.Empty;
+            return new LyricSearchResult(null, [], warning);
 
         var automaticMatch = ChooseAutomaticMatch(ranked, query, videoDuration);
         return automaticMatch is not null
-            ? new LyricSearchResult(automaticMatch, ranked)
-            : new LyricSearchResult(null, ranked);
+            ? new LyricSearchResult(automaticMatch, ranked, warning)
+            : new LyricSearchResult(null, ranked, warning);
+    }
+
+    internal static TrackQuery MergeTrackQueries(params TrackQuery[] queries)
+    {
+        var variants = new List<TrackVariant>();
+        var terms = new List<string>();
+        foreach (var query in queries)
+        {
+            foreach (var variant in query.Variants)
+                AddVariant(variants, variant.Title, variant.Artist);
+            foreach (var term in query.SearchTerms)
+                AddDistinct(terms, term);
+        }
+
+        var displayVariant = variants.FirstOrDefault(variant => variant.Artist.Length > 0) ??
+            variants.FirstOrDefault();
+        var displayName = displayVariant is null
+            ? ""
+            : string.Join(" - ", new[] { displayVariant.Title, displayVariant.Artist }
+                .Where(value => !string.IsNullOrWhiteSpace(value)));
+        return new TrackQuery(variants, terms.Take(6).ToArray(), displayName);
     }
 
     internal static TrackQuery ParseTrackQuery(string pageTitle)
@@ -195,7 +267,12 @@ internal sealed class SongLyricsService
     }
 
     internal static CandidateScore ScoreCandidate(
-        string title, string artist, double candidateDuration, TrackQuery query, double videoDuration)
+        string title,
+        string artist,
+        double candidateDuration,
+        TrackQuery query,
+        double videoDuration,
+        IReadOnlyList<TimedLyric>? candidateLyrics = null)
     {
         var normalizedTitle = Normalize(title);
         var normalizedArtist = Normalize(artist);
@@ -218,12 +295,44 @@ internal sealed class SongLyricsService
                 delta <= 20 ? 1d - (delta - 5) / 15d * 0.4d :
                 delta <= 45 ? 0.6d - (delta - 20) / 25d * 0.4d :
                 delta <= 90 ? 0.2d - (delta - 45) / 45d * 0.2d : 0d;
-            var total = 0.45 * durationScore + 0.35 * titleScore + 0.2 * artistScore;
+            var languageBonus = candidateLyrics is null
+                ? 0
+                : LanguageMatchBonus(variant, candidateLyrics);
+            var total = 0.45 * durationScore + 0.35 * titleScore + 0.2 * artistScore + languageBonus;
             if (total > best.Total)
                 best = new CandidateScore(total, titleScore, artistScore, durationScore, delta);
         }
         return best;
     }
+
+    private static double LanguageMatchBonus(
+        TrackVariant query, IReadOnlyList<TimedLyric> candidateLyrics)
+    {
+        if (Normalize(query.Artist).Length > 0)
+            return 0;
+
+        var titleHasHan = query.Title.Any(character => character is >= '\u3400' and <= '\u9fff');
+        var titleHasKana = query.Title.Any(IsKana);
+        if (!titleHasHan || titleHasKana)
+            return 0;
+
+        var hanCount = 0;
+        var kanaCount = 0;
+        foreach (var character in candidateLyrics.SelectMany(line => line.Text))
+        {
+            if (character is >= '\u3400' and <= '\u9fff')
+                hanCount++;
+            else if (IsKana(character))
+                kanaCount++;
+        }
+
+        if (hanCount < 3)
+            return kanaCount >= 3 ? -0.05 : 0;
+        return kanaCount == 0 ? 0.05 : 0;
+    }
+
+    private static bool IsKana(char character) =>
+        character is >= '\u3040' and <= '\u30ff' or >= '\u31f0' and <= '\u31ff';
 
     internal static LyricMatch? ChooseAutomaticMatch(
         IReadOnlyList<LyricMatch> ranked, TrackQuery query, double videoDuration)
@@ -630,7 +739,8 @@ internal sealed record LyricMatch(
     string Album,
     double Duration,
     double Score,
-    IReadOnlyList<TimedLyric> Lines)
+    IReadOnlyList<TimedLyric> Lines,
+    string Source = "LRCLIB")
 {
     public string DisplayName =>
         string.Join(" - ", new[] { Title, Artist }.Where(value => !string.IsNullOrWhiteSpace(value))) +
@@ -640,7 +750,8 @@ internal sealed record LyricMatch(
 
 internal sealed record LyricSearchResult(
     LyricMatch? AutomaticMatch,
-    IReadOnlyList<LyricMatch> Candidates)
+    IReadOnlyList<LyricMatch> Candidates,
+    string? Warning = null)
 {
     public static LyricSearchResult Empty { get; } = new(null, []);
 }

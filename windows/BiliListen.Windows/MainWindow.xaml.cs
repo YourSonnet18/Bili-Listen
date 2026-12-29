@@ -21,6 +21,7 @@ public partial class MainWindow : Window
     private bool _muted = true;
     private string _activeTrackKey = "";
     private string _lyricStatus = "";
+    private string _lyricWarning = "";
     private IReadOnlyList<TimedLyric> _lyrics = [];
     private IReadOnlyList<LyricMatch> _lyricCandidates = [];
     private LyricMatch? _selectedLyricMatch;
@@ -95,6 +96,7 @@ public partial class MainWindow : Window
                 _lyrics = [];
                 _lyricCandidates = [];
                 _selectedLyricMatch = null;
+                _lyricWarning = "";
                 CandidateSelectButton.Visibility = Visibility.Collapsed;
                 _lyricStatus = "";
                 _overlayTrackInfo = "";
@@ -146,17 +148,21 @@ public partial class MainWindow : Window
         _lyricsSearchCancellation?.Cancel();
         _lyricsSearchCancellation?.Dispose();
         _lyricsSearchCancellation = new CancellationTokenSource();
-        _ = LoadLyricsAsync(trackKey, state.Title, state.Duration, _lyricsSearchCancellation.Token);
+        _lyricWarning = "";
+        _ = LoadLyricsAsync(
+            trackKey, state.Title, state.Duration, _lyricsSearchCancellation.Token, state.Url);
     }
 
-    private async Task LoadLyricsAsync(string trackKey, string title, double duration, CancellationToken cancellationToken)
+    private async Task LoadLyricsAsync(
+        string trackKey, string title, double duration, CancellationToken cancellationToken, string videoUrl)
     {
         try
         {
-            var result = await _lyricsService.FindLyricsAsync(title, duration, cancellationToken);
+            var result = await _lyricsService.FindLyricsAsync(title, duration, cancellationToken, videoUrl);
             if (cancellationToken.IsCancellationRequested || trackKey != _activeTrackKey)
                 return;
 
+            _lyricWarning = result.Warning ?? "";
             _lyricCandidates = result.Candidates;
             if (result.AutomaticMatch is { } automaticMatch)
             {
@@ -216,7 +222,7 @@ public partial class MainWindow : Window
 
         _lyrics = match.Lines;
         _selectedLyricMatch = match;
-        _lyricStatus = "已匹配 LRCLIB 歌词";
+        _lyricStatus = match.Source == "B站" ? "已匹配 B 站字幕" : "已匹配 LRCLIB 歌词";
         _overlayTrackInfo = string.IsNullOrWhiteSpace(match.Artist)
             ? match.Title
             : $"{match.Title} - {match.Artist}";
@@ -273,7 +279,7 @@ public partial class MainWindow : Window
             false when state.SubtitleAvailable => "B 站字幕已关闭",
             _ => ""
         };
-        var details = new[] { captionStatus, _lyricStatus }
+        var details = new[] { captionStatus, _lyricStatus, _lyricWarning }
             .Where(detail => !string.IsNullOrEmpty(detail));
         var suffix = string.Concat(details.Select(detail => $"  ·  {detail}"));
         StatusText.Text = $"{(state.Paused ? "已暂停" : "正在播放")}  {state.Title}  {FormatTime(state.Time)} / {FormatTime(state.Duration)}{suffix}";
@@ -333,6 +339,7 @@ public partial class MainWindow : Window
         _lyrics = [];
         _lyricCandidates = [];
         _selectedLyricMatch = null;
+        _lyricWarning = "";
         CandidateSelectButton.Visibility = Visibility.Collapsed;
         _lyricStatus = "";
         _overlayTrackInfo = "";
