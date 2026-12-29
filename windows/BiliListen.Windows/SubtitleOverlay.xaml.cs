@@ -120,6 +120,9 @@ public partial class SubtitleOverlay : Window
 
     private void HoverTimer_Tick(object? sender, EventArgs e)
     {
+        if (_dragHandle.IsDragging)
+            return;
+
         if (!IsVisible || !GetCursorPos(out var cursor))
         {
             _dragHandle.Hide();

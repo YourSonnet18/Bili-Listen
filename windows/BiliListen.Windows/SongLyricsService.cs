@@ -231,11 +231,7 @@ internal sealed class SongLyricsService
         if (ranked.Count == 0)
             return null;
 
-        var top = ranked[0];
-        var runnerUpScore = ranked.Count > 1 ? ranked[1].Score : 0;
-        var hasEnoughEvidence = HasEnoughEvidence(top, query, videoDuration);
-        var clearWinner = ranked.Count == 1 || top.Score - runnerUpScore >= 0.04;
-        return hasEnoughEvidence && clearWinner ? top : null;
+        return ranked[0];
     }
 
     internal static IReadOnlyList<LyricMatch> CollapseEquivalentCandidates(
@@ -257,8 +253,8 @@ internal sealed class SongLyricsService
 
     internal static double ArtistSimilarity(string expectedArtist, string candidateArtist)
     {
-        var expected = Normalize(expectedArtist);
-        var candidate = Normalize(candidateArtist);
+        var expected = NormalizeArtist(expectedArtist);
+        var candidate = NormalizeArtist(candidateArtist);
         if (expected.Length == 0)
             return 0.6;
         if (candidate.Length == 0)
@@ -271,13 +267,6 @@ internal sealed class SongLyricsService
             expected.Contains(candidate, StringComparison.Ordinal))
             return 0.8;
         return 0.4;
-    }
-
-    private static bool HasEnoughEvidence(LyricMatch match, TrackQuery query, double videoDuration)
-    {
-        var score = ScoreCandidate(match.Title, match.Artist, match.Duration, query, videoDuration);
-        return score.TitleScore >= 0.7 &&
-            (score.DurationScore >= 0.6 || score.ArtistScore >= 0.8);
     }
 
     private static double DurationDelta(double candidateDuration, double videoDuration) =>
@@ -370,11 +359,12 @@ internal sealed class SongLyricsService
 
     private static bool SameRecording(LyricMatch left, LyricMatch right)
     {
-        if (Normalize(left.Title) != Normalize(right.Title))
+        var leftArtist = NormalizeRecordingArtist(left.Artist, left.Title);
+        var rightArtist = NormalizeRecordingArtist(right.Artist, right.Title);
+        if (NormalizeRecordingTitle(left.Title, leftArtist) !=
+            NormalizeRecordingTitle(right.Title, rightArtist))
             return false;
 
-        var leftArtist = Normalize(left.Artist);
-        var rightArtist = Normalize(right.Artist);
         var closeDuration = left.Duration > 0 && right.Duration > 0 &&
             Math.Abs(left.Duration - right.Duration) <= 10;
         if (!closeDuration)
@@ -385,7 +375,26 @@ internal sealed class SongLyricsService
         return HasMatchingLyricsAndTiming(left.Lines, right.Lines);
     }
 
-    private static bool HasMatchingLyricsAndTiming(
+    private static string NormalizeRecordingArtist(string artist, string title)
+    {
+        var suffix = Regex.Match(artist, @"\s*[\(（]([^()（）]+)[\)）]\s*$");
+        if (suffix.Success &&
+            Normalize(title).Contains(Normalize(suffix.Groups[1].Value), StringComparison.Ordinal))
+            artist = artist[..suffix.Index];
+
+        return NormalizeArtist(artist);
+    }
+
+    private static string NormalizeRecordingTitle(string title, string artist)
+    {
+        var normalizedTitle = Normalize(title);
+        return artist.Length > 0 && normalizedTitle.Length > artist.Length &&
+            normalizedTitle.StartsWith(artist, StringComparison.Ordinal)
+                ? normalizedTitle[artist.Length..]
+                : normalizedTitle;
+    }
+
+    internal static bool HasMatchingLyricsAndTiming(
         IReadOnlyList<TimedLyric> left, IReadOnlyList<TimedLyric> right)
     {
         var a = left.Select(line => (Time: line.Start, Text: Normalize(line.Text)))
@@ -396,28 +405,77 @@ internal sealed class SongLyricsService
             return false;
 
         var scores = new double[a.Length + 1, b.Length + 1];
+        var timingCosts = new double[a.Length + 1, b.Length + 1];
         var directions = new byte[a.Length + 1, b.Length + 1];
-        for (var i = 1; i <= a.Length; i++)
+        var leftBlockSizes = new byte[a.Length + 1, b.Length + 1];
+        var rightBlockSizes = new byte[a.Length + 1, b.Length + 1];
+        for (var i = 0; i <= a.Length; i++)
         {
-            for (var j = 1; j <= b.Length; j++)
+            for (var j = 0; j <= b.Length; j++)
             {
-                if (scores[i - 1, j] >= scores[i, j - 1])
+                if (i == 0 && j == 0)
+                    continue;
+
+                var bestScore = double.NegativeInfinity;
+                var bestTimingCost = double.PositiveInfinity;
+                byte bestDirection = 0;
+                byte bestLeftBlock = 0;
+                byte bestRightBlock = 0;
+
+                if (i > 0)
+                    Consider(scores[i - 1, j], timingCosts[i - 1, j], 1, 0, 0);
+                if (j > 0)
+                    Consider(scores[i, j - 1], timingCosts[i, j - 1], 2, 0, 0);
+
+                for (var leftCount = 1; leftCount <= 3 && leftCount <= i; leftCount++)
                 {
-                    scores[i, j] = scores[i - 1, j];
-                    directions[i, j] = 1;
-                }
-                else
-                {
-                    scores[i, j] = scores[i, j - 1];
-                    directions[i, j] = 2;
+                    var leftText = string.Concat(a
+                        .Skip(i - leftCount)
+                        .Take(leftCount)
+                        .Select(line => line.Text));
+                    for (var rightCount = 1; rightCount <= 3 && rightCount <= j; rightCount++)
+                    {
+                        var rightText = string.Concat(b
+                            .Skip(j - rightCount)
+                            .Take(rightCount)
+                            .Select(line => line.Text));
+                        var similarity = TextSimilarity(leftText, rightText);
+                        if (similarity < 0.56)
+                            continue;
+
+                        var leftStart = a[i - leftCount].Time;
+                        var rightStart = b[j - rightCount].Time;
+                        var characterCoverage = similarity * Math.Min(leftText.Length, rightText.Length);
+                        var timingCost = timingCosts[i - leftCount, j - rightCount] +
+                            Math.Abs(leftStart - rightStart);
+                        Consider(
+                            scores[i - leftCount, j - rightCount] + characterCoverage,
+                            timingCost,
+                            3,
+                            (byte)leftCount,
+                            (byte)rightCount);
+                    }
                 }
 
-                var lineSimilarity = TextSimilarity(a[i - 1].Text, b[j - 1].Text);
-                if (lineSimilarity >= 0.62 &&
-                    scores[i - 1, j - 1] + lineSimilarity >= scores[i, j])
+                scores[i, j] = bestScore;
+                timingCosts[i, j] = bestTimingCost;
+                directions[i, j] = bestDirection;
+                leftBlockSizes[i, j] = bestLeftBlock;
+                rightBlockSizes[i, j] = bestRightBlock;
+
+                void Consider(
+                    double score, double timingCost, byte direction,
+                    byte leftBlock, byte rightBlock)
                 {
-                    scores[i, j] = scores[i - 1, j - 1] + lineSimilarity;
-                    directions[i, j] = 3;
+                    if (score > bestScore + 0.000001 ||
+                        (Math.Abs(score - bestScore) <= 0.000001 && timingCost < bestTimingCost))
+                    {
+                        bestScore = score;
+                        bestTimingCost = timingCost;
+                        bestDirection = direction;
+                        bestLeftBlock = leftBlock;
+                        bestRightBlock = rightBlock;
+                    }
                 }
             }
         }
@@ -425,27 +483,34 @@ internal sealed class SongLyricsService
         var aligned = new List<(double LeftTime, double RightTime)>();
         var row = a.Length;
         var column = b.Length;
-        while (row > 0 && column > 0)
+        while (row > 0 || column > 0)
         {
             switch (directions[row, column])
             {
                 case 3:
-                    aligned.Add((a[row - 1].Time, b[column - 1].Time));
-                    row--;
-                    column--;
+                    var leftCount = leftBlockSizes[row, column];
+                    var rightCount = rightBlockSizes[row, column];
+                    aligned.Add((
+                        a[row - leftCount].Time,
+                        b[column - rightCount].Time));
+                    row -= leftCount;
+                    column -= rightCount;
                     break;
                 case 1:
                     row--;
                     break;
-                default:
+                case 2:
                     column--;
                     break;
+                default:
+                    return false;
             }
         }
 
         var requiredLines = Math.Min(6, Math.Ceiling(Math.Min(a.Length, b.Length) * 0.65));
         if (aligned.Count < requiredLines ||
-            scores[a.Length, b.Length] / Math.Max(a.Length, b.Length) < 0.65)
+            scores[a.Length, b.Length] /
+                Math.Max(a.Sum(line => line.Text.Length), b.Sum(line => line.Text.Length)) < 0.70)
             return false;
 
         var offsets = aligned.Select(pair => pair.RightTime - pair.LeftTime).Order().ToArray();
@@ -453,8 +518,16 @@ internal sealed class SongLyricsService
         if (Math.Abs(medianOffset) > 20)
             return false;
 
-        var closeTimings = offsets.Count(offset => Math.Abs(offset - medianOffset) <= 5);
-        return closeTimings >= Math.Ceiling(aligned.Count * 0.75);
+        var closeTimings = offsets.Count(offset => Math.Abs(offset - medianOffset) <= 8);
+        return closeTimings >= Math.Ceiling(aligned.Count * 0.65);
+    }
+
+    private static string NormalizeArtist(string value)
+    {
+        var parts = value.Split(',', 2, StringSplitOptions.TrimEntries);
+        return parts.Length == 2
+            ? Normalize(parts[1] + parts[0])
+            : Normalize(value);
     }
 
     private static double TextSimilarity(string left, string right)

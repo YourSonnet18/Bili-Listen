@@ -8,6 +8,8 @@ public partial class SubtitleDragHandle : Window
 {
     private readonly SubtitleOverlay _overlay;
 
+    public bool IsDragging { get; private set; }
+
     public SubtitleDragHandle(SubtitleOverlay overlay)
     {
         InitializeComponent();
@@ -42,7 +44,15 @@ public partial class SubtitleDragHandle : Window
 
         var startLeft = Left;
         var startTop = Top;
-        DragMove();
+        IsDragging = true;
+        try
+        {
+            DragMove();
+        }
+        finally
+        {
+            IsDragging = false;
+        }
         _overlay.Left += Left - startLeft;
         _overlay.Top += Top - startTop;
         PositionBesideOverlay();
