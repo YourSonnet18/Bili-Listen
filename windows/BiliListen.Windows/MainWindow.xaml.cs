@@ -105,7 +105,6 @@ public partial class MainWindow : Window
                 _selectedLyricMatch = null;
                 _lyricWarning = "";
                 CandidateSelectButton.Visibility = Visibility.Collapsed;
-                OfflineRecognitionButton.Visibility = Visibility.Collapsed;
                 OfflineRecognitionButton.IsEnabled = true;
                 _currentSearchResult = null;
                 _lyricStatus = "";
@@ -120,7 +119,7 @@ public partial class MainWindow : Window
 
             _latestState = state;
             UpdateLyricsForTrack(state);
-            UpdatePlaybackStatus();
+            RefreshPlaybackStatus();
             UpdateOverlaySubtitle(state);
         }
         catch (JsonException)
@@ -150,7 +149,6 @@ public partial class MainWindow : Window
         _selectedLyricMatch = null;
         _currentSearchResult = null;
         CandidateSelectButton.Visibility = Visibility.Collapsed;
-        OfflineRecognitionButton.Visibility = Visibility.Collapsed;
         OfflineRecognitionButton.IsEnabled = true;
         _currentTrackDuration = state.Duration;
         _lyricStatus = "正在匹配歌词…";
@@ -179,10 +177,6 @@ public partial class MainWindow : Window
             _lyricWarning = result.Warning ?? "";
             _lyricCandidates = result.Candidates;
             _currentSearchResult = result;
-            OfflineRecognitionButton.Visibility =
-                !string.IsNullOrWhiteSpace(result.Bvid) && result.Cid > 0
-                    ? Visibility.Visible
-                    : Visibility.Collapsed;
             if (result.AutomaticMatch is { } automaticMatch)
             {
                 await ApplyLyricsMatchAsync(automaticMatch, trackKey);
@@ -307,13 +301,14 @@ public partial class MainWindow : Window
                 if (answer != MessageBoxResult.Yes)
                 {
                     _lyricStatus = "未找到同步歌词（未启用离线识别）";
+                    RefreshPlaybackStatus();
                     return;
                 }
 
                 var downloadProgress = new Progress<double>(value =>
                 {
                     _lyricStatus = $"正在下载离线识别模型（{Math.Clamp((int)(value * 100), 0, 100)}%）…";
-                    UpdatePlaybackStatus();
+                    RefreshPlaybackStatus();
                 });
                 modelPath = await _offlineTranscriber.EnsureModelAsync(
                     downloadProgress, cancellationToken);
@@ -322,7 +317,7 @@ public partial class MainWindow : Window
             var transcriptionProgress = new Progress<string>(message =>
             {
                 _lyricStatus = message;
-                UpdatePlaybackStatus();
+                RefreshPlaybackStatus();
             });
             var lines = await _offlineTranscriber.TranscribeAsync(
                 searchResult.Bvid!, searchResult.Cid, duration, modelPath,
@@ -337,7 +332,7 @@ public partial class MainWindow : Window
         catch (HttpRequestException ex)
         {
             _lyricStatus = $"离线识别失败：{ex.Message}";
-            UpdatePlaybackStatus();
+            RefreshPlaybackStatus();
         }
     }
 
@@ -362,7 +357,7 @@ public partial class MainWindow : Window
         await SetNativeSubtitlesEnabledAsync(false);
         if (_latestState is { } state && GetTrackKey(state.Url, state.Title) == trackKey)
             UpdateOverlaySubtitle(state);
-        UpdatePlaybackStatus();
+        RefreshPlaybackStatus();
     }
 
     private async void CandidateSelectButton_Click(object sender, RoutedEventArgs e)
@@ -377,26 +372,76 @@ public partial class MainWindow : Window
 
     private async void OfflineRecognitionButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_currentSearchResult is not { Bvid: not null, Cid: > 0 } searchResult ||
-            _lyricsSearchCancellation is null)
+        var videoUrl = AddressBox.Text;
+        var bvidMatch = Regex.Match(videoUrl, @"BV[0-9A-Za-z]{10}", RegexOptions.IgnoreCase);
+        if (!bvidMatch.Success && _browserReady)
+        {
+            videoUrl = Browser.CoreWebView2.Source;
+            bvidMatch = Regex.Match(videoUrl, @"BV[0-9A-Za-z]{10}", RegexOptions.IgnoreCase);
+        }
+        if (!bvidMatch.Success)
+        {
+            _lyricStatus = "请先打开一个 B 站视频，再使用本机识别。";
+            RefreshPlaybackStatus();
             return;
+        }
 
-        var cancellationToken = _lyricsSearchCancellation.Token;
         OfflineRecognitionButton.IsEnabled = false;
+        _lyricsSearchCancellation?.Cancel();
+        _lyricsSearchCancellation?.Dispose();
+        _lyricsSearchCancellation = new CancellationTokenSource();
+        var cancellationToken = _lyricsSearchCancellation.Token;
         try
         {
+            _lyricStatus = "正在读取 B 站视频信息…";
+            RefreshPlaybackStatus();
+            var videoInfo = await _biliVideoService.GetVideoInfoAsync(
+                bvidMatch.Value, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            var page = videoInfo.FindPage(BiliVideoService.ParsePageNumber(videoUrl));
+            if (page is null || page.Cid <= 0)
+                throw new InvalidDataException("未能获取当前分 P 的视频信息，请确认视频页面已打开。");
+
+            var activeUrl = videoUrl;
+            var trackTitle = videoInfo.Title;
+            if (_latestState is { } currentState &&
+                Regex.IsMatch(currentState.Url, $@"{Regex.Escape(bvidMatch.Value)}", RegexOptions.IgnoreCase) &&
+                BiliVideoService.ParsePageNumber(currentState.Url) ==
+                    BiliVideoService.ParsePageNumber(videoUrl))
+            {
+                activeUrl = currentState.Url;
+                trackTitle = currentState.Title;
+            }
+            var trackKey = GetTrackKey(activeUrl, trackTitle);
+            if (trackKey.Length == 0)
+                throw new InvalidDataException("无法识别当前视频页面，请重新打开 B 站视频。");
+
+            if (_activeTrackKey != trackKey)
+            {
+                _activeTrackKey = trackKey;
+                _lyrics = [];
+                _lyricCandidates = [];
+                _selectedLyricMatch = null;
+                CandidateSelectButton.Visibility = Visibility.Collapsed;
+            }
+
+            var duration = page.Duration > 0 ? page.Duration : _latestState?.Duration ?? 0;
+            _currentTrackDuration = duration;
+            var searchResult = new LyricSearchResult(
+                null, [], null, bvidMatch.Value, page.Cid);
+            _currentSearchResult = searchResult;
             await TryOfflineRecognitionAsync(
-                searchResult, _currentTrackDuration, cancellationToken);
+                searchResult, duration, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException or
                                    InvalidOperationException or DllNotFoundException or
-                                   BadImageFormatException)
+                                   BadImageFormatException or JsonException)
         {
             _lyricStatus = $"离线识别失败：{ex.Message}";
-            UpdatePlaybackStatus();
+            RefreshPlaybackStatus();
         }
         finally
         {
@@ -440,6 +485,14 @@ public partial class MainWindow : Window
             .Where(detail => !string.IsNullOrEmpty(detail));
         var suffix = string.Concat(details.Select(detail => $"  ·  {detail}"));
         StatusText.Text = $"{(state.Paused ? "已暂停" : "正在播放")}  {state.Title}  {FormatTime(state.Time)} / {FormatTime(state.Duration)}{suffix}";
+    }
+
+    private void RefreshPlaybackStatus()
+    {
+        if (_latestState is null)
+            StatusText.Text = _lyricStatus;
+        else
+            UpdatePlaybackStatus();
     }
 
     private string FindLyricLine(double time)

@@ -30,8 +30,15 @@
           <Button x:Name="CompactModeButton" Content="小窗模式" Padding="10,5" Margin="4,0,0,0"
                   Click="CompactMode_Click" />
         </StackPanel>
-        <Button DockPanel.Dock="Right" Content="打开" Padding="14,5" Margin="8,0,0,0"
-                Click="NavigateButton_Click" />
+        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+          <Button x:Name="OfflineRecognitionButton"
+                  Content="本机识别歌词"
+                  Padding="12,5"
+                  Margin="8,0,0,0"
+                  Click="OfflineRecognitionButton_Click" />
+          <Button Content="打开" Padding="14,5" Margin="8,0,0,0"
+                  Click="NavigateButton_Click" />
+        </StackPanel>
         <TextBox x:Name="AddressBox" VerticalContentAlignment="Center" Padding="8,5"
                  Text="https://www.bilibili.com/" KeyDown="AddressBox_KeyDown" />
       </DockPanel>
@@ -39,12 +46,6 @@
     <Border DockPanel.Dock="Bottom" Padding="8,5" Background="#FFF3F4F6">
       <DockPanel LastChildFill="True">
         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-          <Button x:Name="OfflineRecognitionButton"
-                  Content="本机识别歌词…"
-                  Padding="12,4"
-                  Margin="8,0,0,0"
-                  Visibility="Collapsed"
-                  Click="OfflineRecognitionButton_Click" />
           <Button x:Name="CandidateSelectButton"
                   Content="选择歌词版本…"
                   Padding="12,4"
