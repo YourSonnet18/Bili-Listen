@@ -194,6 +194,9 @@ if (OperatingSystem.IsWindows())
         new LyricMatch("我们的歌", "Artist B", "", 246, 0.9,
             simplifiedLyrics.Select((text, index) => new TimedLyric(index * 30 + 1, text)).ToArray())
     };
+    Require(SongLyricsService.HasMatchingLyricsAndTiming(
+            scriptVariantCandidates[0].Lines, scriptVariantCandidates[1].Lines),
+        "traditional and simplified lyrics with a one-second offset should align");
     Require(SongLyricsService.CollapseEquivalentCandidates(scriptVariantCandidates, 246).Count == 1,
         "traditional and simplified lyric text should identify the same recording without Bilibili captions");
     var actualLantingRecords = new[]
