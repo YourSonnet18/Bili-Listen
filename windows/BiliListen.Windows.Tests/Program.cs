@@ -131,6 +131,21 @@ var japaneseLyricScore = SongLyricsService.ScoreCandidate(
     "泡沫", "未知歌手乙", 258, titleOnlyBubbleQuery, 258, japaneseBubbleLyrics);
 Require(chineseLyricScore.Total > japaneseLyricScore.Total,
     "when title and duration are ambiguous, lyric script should weakly prefer Chinese lyrics for a Chinese title");
+var subtitleReference = Enumerable.Range(0, 8)
+    .Select(index => new TimedLyric(index * 20, $"reference line {index}"))
+    .ToArray();
+var subtitleAlignedLyrics = subtitleReference
+    .Select(line => new TimedLyric(line.Start + 2, line.Text))
+    .ToArray();
+var unrelatedLyrics = Enumerable.Range(0, 8)
+    .Select(index => new TimedLyric(index * 20, $"unrelated words {index}"))
+    .ToArray();
+var subtitleVerifiedScore = SongLyricsService.ScoreCandidate(
+    "泡沫", "歌手甲", 258, titleOnlyBubbleQuery, 258, subtitleAlignedLyrics, subtitleReference);
+var subtitleRejectedScore = SongLyricsService.ScoreCandidate(
+    "泡沫", "歌手乙", 258, titleOnlyBubbleQuery, 258, unrelatedLyrics, subtitleReference);
+Require(subtitleVerifiedScore.Total > subtitleRejectedScore.Total,
+    "matching Bilibili caption content should boost the corresponding synced lyric candidate without replacing it");
 var suffixStrippedQuery = SongLyricsService.ParseTrackQuery("词不达意_哔哩哔哩_bilibili");
 Require(suffixStrippedQuery.SearchTerms.Contains("词不达意", StringComparer.Ordinal),
     "Bilibili title suffixes should be stripped before searching LRCLIB");

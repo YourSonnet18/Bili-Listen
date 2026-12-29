@@ -70,6 +70,7 @@ internal sealed class SongLyricsService
         var searchToken = timeout.Token;
         var query = ParseTrackQuery(pageTitle);
         string? warning = null;
+        IReadOnlyList<TimedLyric> subtitleReference = [];
         var bvidMatch = Regex.Match(videoUrl ?? "", @"BV[0-9A-Za-z]{10}", RegexOptions.IgnoreCase);
         if (bvidMatch.Success)
         {
@@ -89,20 +90,24 @@ internal sealed class SongLyricsService
                         query);
                     if (page.Duration > 0)
                         videoDuration = page.Duration;
-
+                    if (page.Cid > 0)
+                    {
+                        subtitleReference = await _biliVideoService.GetChineseSubtitleReferenceAsync(
+                            bvid, page.Cid, videoDuration, biliTimeout.Token);
+                    }
                 }
             }
             catch (HttpRequestException)
             {
-                warning = "B站视频信息暂不可用，已继续搜索歌词库";
+                warning = "B站视频信息或字幕参考暂不可用，已继续搜索歌词库";
             }
             catch (JsonException)
             {
-                warning = "B站视频信息读取失败，已继续搜索歌词库";
+                warning = "B站视频信息或字幕参考读取失败，已继续搜索歌词库";
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
-                warning = "B站视频信息读取超时，已继续搜索歌词库";
+                warning = "B站信息或字幕参考读取超时，已继续搜索歌词库";
             }
         }
 
@@ -144,7 +149,8 @@ internal sealed class SongLyricsService
                     if (lines.Count == 0)
                         continue;
                     var score = ScoreCandidate(
-                        candidateTitle, artist, candidateDuration, query, videoDuration, lines);
+                        candidateTitle, artist, candidateDuration, query, videoDuration,
+                        lines, subtitleReference);
                     if (score.TitleScore == 0 || score.DurationDelta > 90)
                         continue;
 
@@ -258,7 +264,8 @@ internal sealed class SongLyricsService
         double candidateDuration,
         TrackQuery query,
         double videoDuration,
-        IReadOnlyList<TimedLyric>? candidateLyrics = null)
+        IReadOnlyList<TimedLyric>? candidateLyrics = null,
+        IReadOnlyList<TimedLyric>? subtitleReference = null)
     {
         var normalizedTitle = Normalize(title);
         var normalizedArtist = Normalize(artist);
@@ -284,7 +291,13 @@ internal sealed class SongLyricsService
             var languageBonus = candidateLyrics is null
                 ? 0
                 : LanguageMatchBonus(variant, candidateLyrics);
-            var total = 0.45 * durationScore + 0.35 * titleScore + 0.2 * artistScore + languageBonus;
+            var subtitleMatchBonus = candidateLyrics is not null &&
+                subtitleReference is { Count: > 0 } &&
+                HasMatchingLyricsAndTiming(subtitleReference, candidateLyrics)
+                    ? 0.25
+                    : 0;
+            var total = 0.45 * durationScore + 0.35 * titleScore + 0.2 * artistScore +
+                languageBonus + subtitleMatchBonus;
             if (total > best.Total)
                 best = new CandidateScore(total, titleScore, artistScore, durationScore, delta);
         }
