@@ -8,7 +8,7 @@ Windows 试用版是独立的 WPF + WebView2 客户端，暂不替换 macOS 版�
 
 ## 试用
 
-首次安装或更新，请从 **Actions → Windows preview** 的最新成功运行下载 `Bili-Listen-Windows-x64` artifact 并完整解压；EXE 和同目录的 VC++ runtime DLL 必须放在一起。首次运行需要 Microsoft Edge WebView2 Runtime；应用内的 B 站登录数据保存在当前 Windows 用户的 WebView2 配置目录中。
+首次安装需要完整程序包，EXE 和 VC++ runtime DLL 必须放在同一文件夹，并安装 Microsoft Edge WebView2 Runtime。后续更新从 **Actions → Windows preview** 下载 `BiliListen-Windows-x64-update` artifact，只需用其中新版 `BiliListen.Windows.exe` 覆盖原 EXE；不要删除或移动文件夹里的 VC++ runtime DLL。应用内的 B 站登录数据保存在当前 Windows 用户的 WebView2 配置目录中。
 
 试用时在 B 站播放视频；如有可用字幕轨，应用会自动开启，字幕显示在桌面底部。鼠标移到悬浮字幕区域（包括文字周围的空白）时会出现拖动把手，拖动即可移动。匹配到歌曲时，悬浮字幕上方会显示歌名和歌手；未匹配时会显示视频标题。主窗口的「字幕 - / 字幕 +」调整字号，「字幕颜色」循环切换白/黄/青色，「隐藏底色 / 显示底色」切换半透明黑底；「小窗模式」可将字幕缩到桌面右下角。歌词匹配最多等待 25 秒，超时会显示明确提示。如需静音，可点主窗口的「静音」。关闭应用会同时关闭悬浮字幕窗。
 

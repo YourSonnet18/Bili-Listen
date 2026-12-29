@@ -47,10 +47,6 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: Bili-Listen-Windows-x64
-          path: |
-            publish/BiliListen.Windows.exe
-            publish/msvcp140*.dll
-            publish/vcruntime140*.dll
-            publish/vcomp140.dll
+          name: BiliListen-Windows-x64-update
+          path: publish/BiliListen.Windows.exe
           if-no-files-found: error
