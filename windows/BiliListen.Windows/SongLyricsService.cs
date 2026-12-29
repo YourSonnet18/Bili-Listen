@@ -90,25 +90,11 @@ internal sealed class SongLyricsService
                     if (page.Duration > 0)
                         videoDuration = page.Duration;
 
-                    if (page.Cid > 0)
-                    {
-                        var subtitleLines = await _biliVideoService.GetChineseSubtitleAsync(
-                            bvid, page.Cid, videoDuration, biliTimeout.Token);
-                        if (subtitleLines.Count > 0)
-                        {
-                            var title = string.IsNullOrWhiteSpace(page.Part)
-                                ? videoInfo.Title
-                                : page.Part;
-                            var subtitleMatch = new LyricMatch(
-                                title, "", "B站字幕", videoDuration, 1, subtitleLines, "B站");
-                            return new LyricSearchResult(subtitleMatch, [subtitleMatch]);
-                        }
-                    }
                 }
             }
             catch (HttpRequestException)
             {
-                warning = "B站视频信息或字幕暂不可用，已继续搜索歌词库";
+                warning = "B站视频信息暂不可用，已继续搜索歌词库";
             }
             catch (JsonException)
             {
@@ -739,8 +725,7 @@ internal sealed record LyricMatch(
     string Album,
     double Duration,
     double Score,
-    IReadOnlyList<TimedLyric> Lines,
-    string Source = "LRCLIB")
+    IReadOnlyList<TimedLyric> Lines)
 {
     public string DisplayName =>
         string.Join(" - ", new[] { Title, Artist }.Where(value => !string.IsNullOrWhiteSpace(value))) +

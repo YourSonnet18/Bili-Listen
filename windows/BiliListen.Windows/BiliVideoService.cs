@@ -40,68 +40,7 @@ internal sealed class BiliVideoService
                     GetString(page, "part"),
                     GetDouble(page, "duration"))).ToArray()
                 : [];
-        return new BiliVideoInfo(
-            GetString(data, "title"),
-            GetString(data.TryGetProperty("owner", out var owner) ? owner : default, "name"),
-            GetString(data, "desc"),
-            pages);
-    }
-
-    internal async Task<IReadOnlyList<TimedLyric>> GetChineseSubtitleAsync(
-        string bvid, int cid, double duration, CancellationToken cancellationToken)
-    {
-        var uri = new Uri(
-            $"https://api.bilibili.com/x/player/v2?bvid={Uri.EscapeDataString(bvid)}&cid={cid}");
-        using var document = await GetApiDocumentAsync(uri, cancellationToken);
-        if (!document.RootElement.TryGetProperty("data", out var data) ||
-            !data.TryGetProperty("subtitle", out var subtitle) ||
-            !subtitle.TryGetProperty("subtitles", out var subtitles) ||
-            subtitles.ValueKind != JsonValueKind.Array)
-            return [];
-
-        var options = subtitles.EnumerateArray()
-            .Where(item => item.ValueKind == JsonValueKind.Object)
-            .Select(item => new BiliSubtitleOption(
-                GetString(item, "lan"),
-                GetString(item, "subtitle_url")))
-            .Where(item => item.Url.Length > 0 &&
-                (item.Language.StartsWith("zh", StringComparison.OrdinalIgnoreCase) ||
-                 item.Language.StartsWith("ai-zh", StringComparison.OrdinalIgnoreCase)))
-            .OrderBy(item => item.Language.StartsWith("ai-zh", StringComparison.OrdinalIgnoreCase))
-            .Take(3)
-            .ToArray();
-
-        IReadOnlyList<TimedLyric> best = [];
-        foreach (var option in options)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var url = option.Url.StartsWith("//", StringComparison.Ordinal)
-                ? $"https:{option.Url}"
-                : option.Url;
-            if (!Uri.TryCreate(url, UriKind.Absolute, out var subtitleUri) ||
-                subtitleUri.Scheme != Uri.UriSchemeHttps)
-                continue;
-            using var response = await Client.GetAsync(subtitleUri, cancellationToken);
-            response.EnsureSuccessStatusCode();
-            await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
-            using var body = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
-            if (body.RootElement.ValueKind != JsonValueKind.Object ||
-                !body.RootElement.TryGetProperty("body", out var entries) ||
-                entries.ValueKind != JsonValueKind.Array)
-                continue;
-
-            var lines = entries.EnumerateArray()
-                .Select(entry => new TimedLyric(
-                    GetDouble(entry, "from"),
-                    GetString(entry, "content")))
-                .Where(line => line.Text.Length > 0)
-                .OrderBy(line => line.Start)
-                .ToArray();
-            if (IsCompleteSubtitle(lines, duration) && lines.Length > best.Count)
-                best = lines;
-        }
-
-        return best;
+        return new BiliVideoInfo(GetString(data, "title"), pages);
     }
 
     private static async Task<JsonDocument> GetApiDocumentAsync(Uri uri, CancellationToken cancellationToken)
@@ -180,23 +119,6 @@ internal sealed class BiliVideoService
         });
     }
 
-    private static bool IsCompleteSubtitle(IReadOnlyList<TimedLyric> lines, double duration)
-    {
-        var meaningful = lines
-            .Where(line => line.Text.Count(char.IsLetterOrDigit) >= 2)
-            .ToArray();
-        if (meaningful.Length < 8)
-            return false;
-        if (duration <= 0)
-            return true;
-
-        var tolerance = Math.Min(35, duration * 0.2);
-        if (meaningful[0].Start > tolerance || duration - meaningful[^1].Start > tolerance)
-            return false;
-        return meaningful.Zip(meaningful.Skip(1))
-            .All(pair => pair.Second.Start - pair.First.Start <= 40);
-    }
-
     private static JsonElement GetData(JsonElement root)
     {
         if (root.ValueKind != JsonValueKind.Object ||
@@ -238,14 +160,10 @@ internal sealed class BiliVideoService
         client.DefaultRequestHeaders.UserAgent.ParseAdd("BiliListen-Windows/0.1");
         return client;
     }
-
-    private sealed record BiliSubtitleOption(string Language, string Url);
 }
 
 internal sealed record BiliVideoInfo(
     string Title,
-    string Owner,
-    string Description,
     IReadOnlyList<BiliVideoPage> Pages)
 {
     public BiliVideoPage? FindPage(int page) =>

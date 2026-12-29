@@ -222,7 +222,7 @@ public partial class MainWindow : Window
 
         _lyrics = match.Lines;
         _selectedLyricMatch = match;
-        _lyricStatus = match.Source == "B站" ? "已匹配 B 站字幕" : "已匹配 LRCLIB 歌词";
+        _lyricStatus = "已匹配 LRCLIB 歌词";
         _overlayTrackInfo = string.IsNullOrWhiteSpace(match.Artist)
             ? match.Title
             : $"{match.Title} - {match.Artist}";

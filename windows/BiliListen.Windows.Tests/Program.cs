@@ -12,7 +12,7 @@ Require(BiliVideoService.ParsePageNumber(
     "the selected Bilibili page number should be extracted from the video URL");
 Require(BiliVideoService.ParsePageNumber("https://www.bilibili.com/video/BV1BDk2YCEHF/") == 1,
     "videos without a page query should default to page one");
-var videoInfoPages = new BiliVideoInfo("合集", "UP主", "", [
+var videoInfoPages = new BiliVideoInfo("合集", [
     new BiliVideoPage(1, 100, "第一首", 200),
     new BiliVideoPage(64, 6400, "泡沫 - 邓紫棋", 258)
 ]);
