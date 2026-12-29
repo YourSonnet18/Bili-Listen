@@ -35,10 +35,7 @@ internal sealed class BiliVideoService
         using var document = await GetApiDocumentAsync(uri, cancellationToken);
         var data = GetData(document.RootElement);
         var title = GetString(data, "title");
-        var pages = data.TryGetProperty("pages", out var pagesElement) &&
-            pagesElement.ValueKind == JsonValueKind.Array
-                ? ParsePages(pagesElement)
-                : [];
+        var pages = ParseVideoPages(data);
 
         if (pages.Length == 0 || pages.All(page => page.Cid <= 0))
         {
@@ -49,6 +46,21 @@ internal sealed class BiliVideoService
         }
 
         return new BiliVideoInfo(title, pages);
+    }
+
+    internal static BiliVideoPage[] ParseVideoPages(JsonElement data)
+    {
+        var pages = data.TryGetProperty("pages", out var pagesElement) &&
+            pagesElement.ValueKind == JsonValueKind.Array
+                ? ParsePages(pagesElement)
+                : [];
+        if (pages.Any(page => page.Cid > 0))
+            return pages;
+
+        var cid = GetInt(data, "cid");
+        return cid > 0
+            ? [new BiliVideoPage(1, cid, GetString(data, "title"), GetDouble(data, "duration"))]
+            : pages;
     }
 
     internal static IReadOnlyList<BiliVideoPage> ParsePageListResponse(JsonElement root)

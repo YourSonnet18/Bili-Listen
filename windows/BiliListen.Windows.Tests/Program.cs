@@ -29,6 +29,15 @@ using (var pageListJson = System.Text.Json.JsonDocument.Parse(
             parsedPages[0].Part == "第一P",
         "the player pagelist API response should provide the CID when view metadata omits pages");
 }
+using (var singleVideoJson = System.Text.Json.JsonDocument.Parse(
+           """{"cid":67890,"title":"单P歌曲视频","duration":215}"""))
+{
+    var parsedPages = BiliVideoService.ParseVideoPages(singleVideoJson.RootElement);
+    Require(parsedPages.Length == 1 && parsedPages[0].Page == 1 &&
+            parsedPages[0].Cid == 67890 && parsedPages[0].Part == "单P歌曲视频" &&
+            parsedPages[0].Duration == 215,
+        "single-part video metadata should use the top-level CID when there is no pages array");
+}
 Require(SongLyricsService.Normalize("周杰伦 - 晴天") == SongLyricsService.Normalize("周杰伦晴天"),
     "title normalization should ignore separators");
 
