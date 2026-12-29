@@ -480,7 +480,7 @@ internal sealed class SongLyricsService
             }
         }
 
-        var aligned = new List<(double LeftTime, double RightTime)>();
+        var aligned = new List<(double LeftTime, double RightTime, int LeftCount, int RightCount)>();
         var row = a.Length;
         var column = b.Length;
         while (row > 0 || column > 0)
@@ -492,7 +492,9 @@ internal sealed class SongLyricsService
                     var rightCount = rightBlockSizes[row, column];
                     aligned.Add((
                         a[row - leftCount].Time,
-                        b[column - rightCount].Time));
+                        b[column - rightCount].Time,
+                        leftCount,
+                        rightCount));
                     row -= leftCount;
                     column -= rightCount;
                     break;
@@ -507,8 +509,9 @@ internal sealed class SongLyricsService
             }
         }
 
-        var requiredLines = Math.Min(6, Math.Ceiling(Math.Min(a.Length, b.Length) * 0.65));
-        if (aligned.Count < requiredLines ||
+        var leftLineCoverage = aligned.Sum(pair => pair.LeftCount) / (double)a.Length;
+        var rightLineCoverage = aligned.Sum(pair => pair.RightCount) / (double)b.Length;
+        if (Math.Min(leftLineCoverage, rightLineCoverage) < 0.65 ||
             scores[a.Length, b.Length] /
                 Math.Max(a.Sum(line => line.Text.Length), b.Sum(line => line.Text.Length)) < 0.70)
             return false;
