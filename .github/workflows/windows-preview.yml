@@ -25,10 +25,32 @@ jobs:
         run: dotnet run --project windows/BiliListen.Windows.Tests/BiliListen.Windows.Tests.csproj --configuration Release
 
       - name: Publish self-contained app
-        run: dotnet publish windows/BiliListen.Windows/BiliListen.Windows.csproj --configuration Release --runtime win-x64 --self-contained true -p:PublishSingleFile=true -p:EnableWindowsTargeting=true --output publish
+        run: dotnet publish windows/BiliListen.Windows/BiliListen.Windows.csproj --configuration Release --runtime win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableWindowsTargeting=true --output publish
+
+      - name: Bundle Visual C++ runtime
+        shell: pwsh
+        run: |
+          $system = "$env:WINDIR\System32"
+          $required = @("msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll", "vcomp140.dll")
+          foreach ($name in $required) {
+            $path = Join-Path $system $name
+            if (-not (Test-Path $path)) {
+              throw "Required Visual C++ runtime file was not found: $name"
+            }
+          }
+          $files = @(
+            (Join-Path $system "msvcp140*.dll"),
+            (Join-Path $system "vcruntime140*.dll"),
+            (Join-Path $system "vcomp140.dll")
+          )
+          Copy-Item $files -Destination publish
 
       - uses: actions/upload-artifact@v7
         with:
           name: Bili-Listen-Windows-x64
-          path: publish/BiliListen.Windows.exe
+          path: |
+            publish/BiliListen.Windows.exe
+            publish/msvcp140*.dll
+            publish/vcruntime140*.dll
+            publish/vcomp140.dll
           if-no-files-found: error

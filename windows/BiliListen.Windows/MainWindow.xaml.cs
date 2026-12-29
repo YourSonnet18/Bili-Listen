@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Net.Http;
+using System.IO;
 using System.Windows;
 using System.Windows.Input;
 using Microsoft.Web.WebView2.Core;
@@ -15,7 +16,9 @@ public partial class MainWindow : Window
     };
 
     private readonly SubtitleOverlay _overlay = new();
-    private readonly SongLyricsService _lyricsService = new();
+    private readonly BiliVideoService _biliVideoService = new();
+    private readonly SongLyricsService _lyricsService;
+    private readonly OfflineTranscriber _offlineTranscriber;
     private readonly HashSet<CoreWebView2Frame> _playerFrames = [];
     private bool _browserReady;
     private bool _muted = true;
@@ -32,6 +35,8 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        _lyricsService = new SongLyricsService(_biliVideoService);
+        _offlineTranscriber = new OfflineTranscriber(_biliVideoService);
     }
 
     private async void Window_Loaded(object sender, RoutedEventArgs e)
@@ -175,7 +180,11 @@ public partial class MainWindow : Window
                 CandidateSelectButton.Visibility = Visibility.Visible;
             }
             else
+            {
                 _lyricStatus = "未找到同步歌词";
+                if (!string.IsNullOrWhiteSpace(result.Bvid) && result.Cid > 0)
+                    await TryOfflineRecognitionAsync(result, duration, cancellationToken);
+            }
             UpdatePlaybackStatus();
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -213,6 +222,99 @@ public partial class MainWindow : Window
                 UpdatePlaybackStatus();
             }
         }
+        catch (DllNotFoundException ex)
+        {
+            if (trackKey == _activeTrackKey)
+            {
+                _lyricStatus = $"离线识别运行库缺失：{ex.Message}";
+                UpdatePlaybackStatus();
+            }
+        }
+        catch (BadImageFormatException ex)
+        {
+            if (trackKey == _activeTrackKey)
+            {
+                _lyricStatus = $"离线识别运行库与系统不兼容：{ex.Message}";
+                UpdatePlaybackStatus();
+            }
+        }
+        catch (InvalidDataException ex)
+        {
+            if (trackKey == _activeTrackKey)
+            {
+                _lyricStatus = ex.Message;
+                UpdatePlaybackStatus();
+            }
+        }
+        catch (IOException ex)
+        {
+            if (trackKey == _activeTrackKey)
+            {
+                _lyricStatus = $"离线识别失败：{ex.Message}";
+                UpdatePlaybackStatus();
+            }
+        }
+        catch (InvalidOperationException ex)
+        {
+            if (trackKey == _activeTrackKey)
+            {
+                _lyricStatus = $"离线识别失败：{ex.Message}";
+                UpdatePlaybackStatus();
+            }
+        }
+    }
+
+    private async Task TryOfflineRecognitionAsync(
+        LyricSearchResult searchResult,
+        double duration,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var modelPath = WhisperModelService.ModelPath;
+            if (!WhisperModelService.IsModelAvailable)
+            {
+                var answer = MessageBox.Show(
+                    this,
+                    "没有找到同步歌词。要下载约 1.6 GB 的离线识别模型吗？\n\n模型只需下载一次；视频音频只会在这台电脑上处理，不会上传。",
+                    "下载离线识别模型",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Question);
+                if (answer != MessageBoxResult.Yes)
+                {
+                    _lyricStatus = "未找到同步歌词（未启用离线识别）";
+                    return;
+                }
+
+                var downloadProgress = new Progress<double>(value =>
+                {
+                    _lyricStatus = $"正在下载离线识别模型（{Math.Clamp((int)(value * 100), 0, 100)}%）…";
+                    UpdatePlaybackStatus();
+                });
+                modelPath = await _offlineTranscriber.EnsureModelAsync(
+                    downloadProgress, cancellationToken);
+            }
+
+            var transcriptionProgress = new Progress<string>(message =>
+            {
+                _lyricStatus = message;
+                UpdatePlaybackStatus();
+            });
+            var lines = await _offlineTranscriber.TranscribeAsync(
+                searchResult.Bvid!, searchResult.Cid, duration, modelPath,
+                transcriptionProgress, cancellationToken);
+            if (cancellationToken.IsCancellationRequested)
+                return;
+
+            var recognizedLyrics = new LyricMatch(
+                "离线识别歌词", "", "本机 Whisper 识别", duration, 1, lines, "本机识别");
+            await ApplyLyricsMatchAsync(recognizedLyrics, _activeTrackKey);
+        }
+        catch (HttpRequestException ex)
+        {
+            _lyricStatus = $"离线识别失败：{ex.Message}";
+            UpdatePlaybackStatus();
+        }
     }
 
     private async Task ApplyLyricsMatchAsync(LyricMatch match, string trackKey)
@@ -222,7 +324,9 @@ public partial class MainWindow : Window
 
         _lyrics = match.Lines;
         _selectedLyricMatch = match;
-        _lyricStatus = "已匹配 LRCLIB 歌词";
+        _lyricStatus = match.Source == "本机识别"
+            ? "已使用本机离线识别歌词"
+            : "已匹配 LRCLIB 歌词";
         _overlayTrackInfo = string.IsNullOrWhiteSpace(match.Artist)
             ? match.Title
             : $"{match.Title} - {match.Artist}";

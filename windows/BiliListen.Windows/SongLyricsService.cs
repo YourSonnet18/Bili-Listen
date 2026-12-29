@@ -10,7 +10,12 @@ namespace BiliListen.Windows;
 internal sealed class SongLyricsService
 {
     private static readonly HttpClient Client = CreateClient();
-    private readonly BiliVideoService _biliVideoService = new();
+    private readonly BiliVideoService _biliVideoService;
+
+    internal SongLyricsService(BiliVideoService? biliVideoService = null)
+    {
+        _biliVideoService = biliVideoService ?? new BiliVideoService();
+    }
 
     private static readonly Regex TimeTag = new(
         @"\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]",
@@ -70,6 +75,8 @@ internal sealed class SongLyricsService
         var searchToken = timeout.Token;
         var query = ParseTrackQuery(pageTitle);
         string? warning = null;
+        string? matchedBvid = null;
+        var matchedCid = 0;
         IReadOnlyList<TimedLyric> subtitleReference = [];
         var bvidMatch = Regex.Match(videoUrl ?? "", @"BV[0-9A-Za-z]{10}", RegexOptions.IgnoreCase);
         if (bvidMatch.Success)
@@ -84,6 +91,8 @@ internal sealed class SongLyricsService
                 var page = videoInfo.FindPage(pageNumber);
                 if (page is not null)
                 {
+                    matchedBvid = bvid;
+                    matchedCid = page.Cid;
                     query = MergeTrackQueries(
                         ParseTrackQuery(page.Part),
                         ParseTrackQuery(videoInfo.Title),
@@ -112,7 +121,7 @@ internal sealed class SongLyricsService
         }
 
         if (query.SearchTerms.Count == 0)
-            return new LyricSearchResult(null, [], warning);
+            return new LyricSearchResult(null, [], warning, matchedBvid, matchedCid);
 
         var matches = new List<LyricMatch>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -170,12 +179,12 @@ internal sealed class SongLyricsService
             .Take(8)
             .ToArray();
         if (ranked.Length == 0)
-            return new LyricSearchResult(null, [], warning);
+            return new LyricSearchResult(null, [], warning, matchedBvid, matchedCid);
 
         var automaticMatch = ChooseAutomaticMatch(ranked, query, videoDuration);
         return automaticMatch is not null
-            ? new LyricSearchResult(automaticMatch, ranked, warning)
-            : new LyricSearchResult(null, ranked, warning);
+            ? new LyricSearchResult(automaticMatch, ranked, warning, matchedBvid, matchedCid)
+            : new LyricSearchResult(null, ranked, warning, matchedBvid, matchedCid);
     }
 
     internal static TrackQuery MergeTrackQueries(params TrackQuery[] queries)
@@ -738,7 +747,8 @@ internal sealed record LyricMatch(
     string Album,
     double Duration,
     double Score,
-    IReadOnlyList<TimedLyric> Lines)
+    IReadOnlyList<TimedLyric> Lines,
+    string Source = "LRCLIB")
 {
     public string DisplayName =>
         string.Join(" - ", new[] { Title, Artist }.Where(value => !string.IsNullOrWhiteSpace(value))) +
@@ -749,7 +759,9 @@ internal sealed record LyricMatch(
 internal sealed record LyricSearchResult(
     LyricMatch? AutomaticMatch,
     IReadOnlyList<LyricMatch> Candidates,
-    string? Warning = null)
+    string? Warning = null,
+    string? Bvid = null,
+    int Cid = 0)
 {
     public static LyricSearchResult Empty { get; } = new(null, []);
 }

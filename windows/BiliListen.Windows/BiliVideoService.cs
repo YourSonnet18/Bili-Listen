@@ -1,7 +1,9 @@
+using System.IO;
 using System.Globalization;
 using System.Net;
 using System.Net.Http;
 using System.Text.Json;
+using System.Net.Http.Headers;
 
 namespace BiliListen.Windows;
 
@@ -41,6 +43,89 @@ internal sealed class BiliVideoService
                     GetDouble(page, "duration"))).ToArray()
                 : [];
         return new BiliVideoInfo(GetString(data, "title"), pages);
+    }
+
+    internal async Task<string> DownloadAudioAsync(string bvid, int cid, CancellationToken cancellationToken)
+    {
+        var uri = new Uri(
+            $"https://api.bilibili.com/x/player/playurl?bvid={Uri.EscapeDataString(bvid)}&cid={cid}&fnval=16&fnver=0&fourk=0&qn=64&platform=pc&high_quality=1");
+        using var document = await GetApiDocumentAsync(uri, cancellationToken);
+        var data = GetData(document.RootElement);
+        if (!data.TryGetProperty("dash", out var dash) ||
+            !dash.TryGetProperty("audio", out var audioTracks) ||
+            audioTracks.ValueKind != JsonValueKind.Array)
+            throw new InvalidDataException("B站没有返回可用于离线识别的音频流。");
+
+        var urls = audioTracks.EnumerateArray()
+            .Where(item => item.ValueKind == JsonValueKind.Object)
+            .OrderBy(item => GetDouble(item, "bandwidth") < 60000 ? double.MaxValue :
+                GetDouble(item, "bandwidth"))
+            .SelectMany(item =>
+                GetStringArray(item, "baseUrl")
+                    .Concat(GetStringArray(item, "base_url"))
+                    .Concat(GetStringArray(item, "backupUrl"))
+                    .Concat(GetStringArray(item, "backup_url")))
+            .Where(value => value.Length > 0)
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        if (urls.Length == 0)
+            throw new InvalidDataException("B站返回的音频流没有可用下载地址。");
+
+        Exception? lastError = null;
+        foreach (var value in urls)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!Uri.TryCreate(value, UriKind.Absolute, out var audioUri) ||
+                audioUri.Scheme != Uri.UriSchemeHttps)
+                continue;
+
+            var destination = Path.Combine(
+                Path.GetTempPath(), $"bililisten-{Guid.NewGuid():N}.m4a");
+            var downloaded = false;
+            try
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Get, audioUri);
+                request.Headers.Referrer = new Uri("https://www.bilibili.com/");
+                request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("*/*"));
+                using var response = await Client.SendAsync(
+                    request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+                response.EnsureSuccessStatusCode();
+                if (response.Content.Headers.ContentLength is > 150_000_000)
+                    throw new InvalidDataException("B站音频流超出允许的大小。");
+
+                await using var input = await response.Content.ReadAsStreamAsync(cancellationToken);
+                await using var output = new FileStream(
+                    destination, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                    81920, FileOptions.Asynchronous | FileOptions.SequentialScan);
+                var buffer = new byte[81920];
+                long totalBytes = 0;
+                while (true)
+                {
+                    var read = await input.ReadAsync(buffer, cancellationToken);
+                    if (read == 0)
+                        break;
+                    totalBytes += read;
+                    if (totalBytes > 150_000_000)
+                        throw new InvalidDataException("B站音频流超出允许的大小。");
+                    await output.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
+                }
+                if (totalBytes < 1024)
+                    throw new InvalidDataException("B站返回的音频流为空或不完整。");
+                downloaded = true;
+                return destination;
+            }
+            catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException)
+            {
+                lastError = ex;
+            }
+            finally
+            {
+                if (!downloaded)
+                    TryDelete(destination);
+            }
+        }
+
+        throw new HttpRequestException("无法下载 B 站音频供本机识别。", lastError);
     }
 
     internal async Task<IReadOnlyList<TimedLyric>> GetChineseSubtitleReferenceAsync(
@@ -209,6 +294,21 @@ internal sealed class BiliVideoService
             ? value.GetString() ?? ""
             : "";
 
+    private static IEnumerable<string> GetStringArray(JsonElement element, string property)
+    {
+        if (!element.TryGetProperty(property, out var value))
+            return [];
+        return value.ValueKind switch
+        {
+            JsonValueKind.String => [value.GetString() ?? ""],
+            JsonValueKind.Array => value.EnumerateArray()
+                .Where(item => item.ValueKind == JsonValueKind.String)
+                .Select(item => item.GetString() ?? "")
+                .ToArray(),
+            _ => []
+        };
+    }
+
     private static int GetInt(JsonElement element, string property) =>
         element.ValueKind == JsonValueKind.Object &&
         element.TryGetProperty(property, out var value) &&
@@ -234,6 +334,20 @@ internal sealed class BiliVideoService
         var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(12) };
         client.DefaultRequestHeaders.UserAgent.ParseAdd("BiliListen-Windows/0.1");
         return client;
+    }
+
+    private static void TryDelete(string path)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch (IOException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
     }
 
     private sealed record BiliSubtitleOption(string Language, string Url);
